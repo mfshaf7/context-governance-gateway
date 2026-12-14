@@ -126,8 +126,8 @@ The existing paired Security decision and normal activation remain required.
 
 
 Complete selected-field context now supports the same finite 32,000-token
-admission ceiling as Work Design. The HTTP model, published schema and runtime
-ceiling agree; legacy callers may keep their smaller requested allowance. The
+admission ceiling as Work Design. The result records the requested budget in
+`binding.budget_tokens`. Callers can request a smaller allowance. The
 262,144-byte ceiling, dedicated caller, redaction, bound source/draft identity
 and refusal to issue a truncated projection remain unchanged. This covers real
 selected/ancestor source facts, related drafts and bounded conversation after

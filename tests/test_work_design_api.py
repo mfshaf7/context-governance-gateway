@@ -18,16 +18,13 @@ SCHEMA_ROOT = Path(__file__).resolve().parents[1] / "contracts" / "schemas"
 CALLER_SECRET = "test-shared-secret"
 
 
-def _validate_request_schema(payload: dict[str, object]) -> None:
-    schema = json.loads(
-        (SCHEMA_ROOT / "work-design-context-projection-request.schema.json").read_text(
-            encoding="utf-8"
-        )
-    )
+def _validate_schema(kind: str, payload: dict[str, object]) -> None:
+    path = SCHEMA_ROOT / f"work-design-context-projection-{kind}.schema.json"
+    schema = json.loads(path.read_text(encoding="utf-8"))
     Draft202012Validator.check_schema(schema)
-    Draft202012Validator(schema, format_checker=Draft202012Validator.FORMAT_CHECKER).validate(
-        payload
-    )
+    Draft202012Validator(
+        schema, format_checker=Draft202012Validator.FORMAT_CHECKER
+    ).validate(payload)
 
 
 def _payload(**overrides: object) -> dict[str, object]:
@@ -65,7 +62,7 @@ class WorkDesignApiTests(unittest.IsolatedAsyncioTestCase):
         context = json.dumps({"draft_scope": {"architecture": "retained responsibility and interaction " * 1800,
                                              "tail": "FINAL_VIEW_MUST_REACH_THE_ADVISOR"}})
         payload = _payload(context=context, budget_tokens=32_000)
-        _validate_request_schema(payload)
+        _validate_schema("request", payload)
         with tempfile.TemporaryDirectory() as tmp:
             settings = RuntimeSettings(root=Path(tmp), runtime_profile_state="active",
                                        work_design_caller_shared_secret=CALLER_SECRET)
@@ -77,6 +74,8 @@ class WorkDesignApiTests(unittest.IsolatedAsyncioTestCase):
                 limited = await client.post("/v1/context/work-design/projections", json={**payload,
                     "idempotency_key": "smaller-architecture-budget", "budget_tokens": 8_000}, headers=headers)
             self.assertEqual(complete.status_code, 200, complete.text)
+            self.assertEqual(complete.json()["binding"]["budget_tokens"], payload["budget_tokens"])
+            _validate_schema("result", complete.json())
             self.assertIn("FINAL_VIEW_MUST_REACH_THE_ADVISOR", complete.json()["content"])
             self.assertEqual(limited.status_code, 413, limited.text)
             self.assertEqual(limited.json()["detail"]["code"], "context_projection_oversized")
@@ -95,7 +94,7 @@ class WorkDesignApiTests(unittest.IsolatedAsyncioTestCase):
                 "x-cgg-caller-secret": CALLER_SECRET,
             }
             payload = _payload()
-            _validate_request_schema(payload)
+            _validate_schema("request", payload)
             async with AsyncClient(
                 transport=ASGITransport(app=app), base_url="http://test"
             ) as client:

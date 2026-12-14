@@ -68,12 +68,9 @@ def _payload(**overrides: object) -> dict[str, object]:
     return payload
 
 
-def _validate_request_schema(payload: dict[str, object]) -> None:
-    schema = json.loads(
-        (SCHEMA_ROOT / "refinement-context-projection-request.schema.json").read_text(
-            encoding="utf-8"
-        )
-    )
+def _validate_schema(kind: str, payload: dict[str, object]) -> None:
+    path = SCHEMA_ROOT / f"refinement-context-projection-{kind}.schema.json"
+    schema = json.loads(path.read_text(encoding="utf-8"))
     Draft202012Validator.check_schema(schema)
     Draft202012Validator(
         schema, format_checker=Draft202012Validator.FORMAT_CHECKER
@@ -95,7 +92,7 @@ class RefinementApiTests(unittest.IsolatedAsyncioTestCase):
                     nodes=[{"id": "feature-756", "kind": "Feature", "title": "Selected work",
                             "description": "Retain this selected source fact. " * 1500 + " FINAL_SELECTED_FACT_MUST_REACH_ADVISOR"}])
         payload["work_context"] = work
-        _validate_request_schema(payload)
+        _validate_schema("request", payload)
         with tempfile.TemporaryDirectory() as tmp:
             settings = RuntimeSettings(root=Path(tmp), runtime_profile_state="active", refinement_caller_shared_secret=CALLER_SECRET)
             self.assertEqual(settings.refinement_max_budget_tokens, 32_000)
@@ -106,6 +103,8 @@ class RefinementApiTests(unittest.IsolatedAsyncioTestCase):
             async with AsyncClient(transport=ASGITransport(app=create_app(settings)), base_url="http://test") as client:
                 complete = await client.post("/v1/context/refinement/projections", json=payload, headers=headers)
                 self.assertEqual(complete.status_code, 200, complete.text)
+                self.assertEqual(complete.json()["binding"]["budget_tokens"], payload["budget_tokens"])
+                _validate_schema("result", complete.json())
                 self.assertIn("FINAL_SELECTED_FACT_MUST_REACH_ADVISOR", complete.json()["content"])
                 self.assertTrue(all(value is False for value in complete.json()["authority"].values()))
                 limited = await client.post("/v1/context/refinement/projections", json={**payload,
@@ -133,7 +132,7 @@ class RefinementApiTests(unittest.IsolatedAsyncioTestCase):
             nodes=[{"id": "feature-756", "kind": "Feature", "title": "Selected work", "description": "Canonical description"}],
             metadata=[{"node_id": "feature-756", "field_key": "definition_of_ready", "backend_field": "definition_of_ready", "field_kind": "long_text", "required": True, "status": "complete", "source_value": assist["target"]["source_value"], "draft_value": value, "allowed_values": [], "validation_hint": "Review entry conditions"}])
         payload["work_context"] = work
-        _validate_request_schema(payload)
+        _validate_schema("request", payload)
         with tempfile.TemporaryDirectory() as tmp:
             app = create_app(RuntimeSettings(root=Path(tmp), runtime_profile_state="active", refinement_caller_shared_secret=CALLER_SECRET))
             headers = {"x-cgg-caller-id": "operator-orchestration-service", "x-cgg-caller-secret": CALLER_SECRET}
@@ -157,7 +156,7 @@ class RefinementApiTests(unittest.IsolatedAsyncioTestCase):
         assist["conversation"] = [{"role": "operator", "text": "Keep data local. API_TOKEN=secret-value"},
                                   {"role": "advisor", "text": "Working discussion, not approval."}]
         payload["assist_request_digest"] = "sha256:" + hashlib.sha256(_canonical(assist).encode()).hexdigest()
-        _validate_request_schema(payload)
+        _validate_schema("request", payload)
         with tempfile.TemporaryDirectory() as tmp:
             app = create_app(RuntimeSettings(root=Path(tmp), runtime_profile_state="active",
                 refinement_caller_shared_secret=CALLER_SECRET))
@@ -181,7 +180,7 @@ class RefinementApiTests(unittest.IsolatedAsyncioTestCase):
                     coverage="Canonical selected source narrative; separate diagrams not loaded.",
                     nodes=[{"id": "feature-756", "kind": "Feature", "title": "Accepted scope", "description": "Keep data local."}])
         payload["work_context"] = work
-        _validate_request_schema(payload)
+        _validate_schema("request", payload)
         with tempfile.TemporaryDirectory() as tmp:
             app = create_app(RuntimeSettings(root=Path(tmp), runtime_profile_state="active",
                 refinement_caller_shared_secret=CALLER_SECRET))
@@ -210,7 +209,7 @@ class RefinementApiTests(unittest.IsolatedAsyncioTestCase):
                 "x-cgg-caller-secret": CALLER_SECRET,
             }
             payload = _payload()
-            _validate_request_schema(payload)
+            _validate_schema("request", payload)
             async with AsyncClient(
                 transport=ASGITransport(app=app), base_url="http://test"
             ) as client:
