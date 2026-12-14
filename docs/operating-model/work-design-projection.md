@@ -88,7 +88,7 @@ Defaults are deliberately bounded:
 
 - admitted caller: `operator-orchestration-service`
 - maximum context: 262144 UTF-8 bytes
-- maximum packet budget: 8000 estimated tokens
+- maximum packet budget: 32,000 estimated tokens by default. The result records the requested budget in `binding.budget_tokens`.
 - maximum request age: 300 seconds
 - pending recovery timeout: 120 seconds
 

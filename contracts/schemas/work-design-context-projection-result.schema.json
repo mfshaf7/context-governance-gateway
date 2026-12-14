@@ -134,7 +134,7 @@
         },
         "requested_at": {"type": "string", "format": "date-time"},
         "context_digest": {"$ref": "#/$defs/sha256"},
-        "budget_tokens": {"type": "integer", "minimum": 1, "maximum": 8000}
+        "budget_tokens": {"type": "integer", "minimum": 1, "maximum": 32000}
       }
     },
     "stableId": {
