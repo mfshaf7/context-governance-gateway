@@ -272,6 +272,9 @@ private filesystem custody/replay tests; it is not deployed-backend evidence.
 Neither entry activates a workflow or proves a model invocation. Run
 `python3 scripts/run_delivery_art_evidence.py --tests` for the suite and
 `python3 scripts/run_delivery_art_evidence.py --validate` for source validation.
+The API tests load the application through `tests/isolated_api.py` so discovery
+uses temporary local storage even if the shell points to a deployed service.
+The individual tests still create their own application settings and workspaces.
 
 ## Phase 1 CLI
 

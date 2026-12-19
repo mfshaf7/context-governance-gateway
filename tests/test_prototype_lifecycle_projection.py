@@ -21,7 +21,11 @@ from cgg_api import (
     RuntimeSettings,
     canonical_sources_digest,
 )
-from cgg_api.app import create_app
+if __package__:
+    from .isolated_api import create_app
+else:
+    from isolated_api import create_app
+
 
 
 CALLER = "operator-orchestration-service"
