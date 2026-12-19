@@ -10,7 +10,11 @@ from pathlib import Path
 from httpx import ASGITransport, AsyncClient
 from jsonschema import Draft202012Validator
 
-from cgg_api.app import create_app
+if __package__:
+    from .isolated_api import create_app
+else:
+    from isolated_api import create_app
+
 from cgg_api.runtime import RuntimeSettings
 
 
