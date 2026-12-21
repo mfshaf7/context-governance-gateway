@@ -157,6 +157,27 @@ class WorkDesignProjectionTests(unittest.TestCase):
             self.assertEqual(replay["artifact_id"], first["artifact_id"])
             self.assertEqual(len(service.metadata_store.list_artifact_ids()), 1)
 
+    def test_sensitive_saved_response_cannot_be_read_or_replayed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            service = ContextGatewayService(RuntimeSettings(
+                root=Path(tmp), runtime_profile_state="active", work_design_caller_shared_secret=CALLER_SECRET,
+            ))
+            projector = service.work_design_projector
+            request = _request()
+            caller = dict(caller_id="operator-orchestration-service", caller_secret=CALLER_SECRET)
+            projector.project(request, now=NOW, **caller)
+            saved = projector.read(request.idempotency_key, **caller)
+            saved["response"]["content"] = 'API_TOKEN="demo marker"'
+            projector.store.replace(request.idempotency_key, saved)
+            for action in (lambda: projector.read(request.idempotency_key, **caller),
+                           lambda: projector.project(request, now=NOW, **caller)):
+                with self.assertRaises(WorkDesignProjectionError) as caught:
+                    action()
+                self.assertEqual(caught.exception.code, "context_projection_unsafe")
+                self.assertNotIn("marker", str(caught.exception))
+                self.assertEqual(projector.store.read(request.idempotency_key), saved)
+            self.assertEqual(len(service.metadata_store.list_artifact_ids()), 1)
+
     def test_replay_conflict_is_denied_without_replacing_the_original(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             service = ContextGatewayService(
@@ -319,13 +340,14 @@ class WorkDesignProjectionTests(unittest.TestCase):
                 RuntimeSettings(root=Path(tmp), runtime_profile_state="build-admitted")
             )
 
-            with self.assertRaises(RuntimeGateError):
+            request = _request()
+            with self.assertRaisesRegex(RuntimeGateError, "mutation is denied until the dev-integration profile is active"):
                 service.project_work_design(
-                    _request(),
+                    request,
                     caller_id="operator-orchestration-service",
                     caller_secret=CALLER_SECRET,
                 )
-
+            self.assertIsNone(service.work_design_projector.store.read(request.idempotency_key))
             self.assertEqual(service.metadata_store.list_artifact_ids(), [])
 
     def test_missing_caller_secret_keeps_work_design_capability_fail_closed(self) -> None:

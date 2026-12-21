@@ -63,16 +63,30 @@ class AdapterFoundationTests(unittest.TestCase):
             self.assertNotIn("artifacts/raw", json.dumps(operator))
 
     def test_adapter_denies_non_model_safe_or_raw_projection_packets(self) -> None:
-        with self.assertRaises(AdapterPolicyError):
+        with self.assertRaisesRegex(AdapterPolicyError, "only accept model-safe"):
             GovernedAiGatewayContextAdapter().to_model_safe_packet(
                 {"purpose": "raw log"},
                 {},
             )
         with tempfile.TemporaryDirectory() as tmp:
             packet, receipt = _packet_and_receipt(Path(tmp))
+            adapter = GovernedAiGatewayContextAdapter()
+            self.assertIn("content", adapter.to_model_safe_packet(packet, receipt))
             packet["admission_decision"]["raw_projection"] = "allowed-raw"
-            with self.assertRaises(AdapterPolicyError):
-                GovernedAiGatewayContextAdapter().to_model_safe_packet(packet, receipt)
+            with self.assertRaisesRegex(AdapterPolicyError, "deny packets that allow raw projection"):
+                adapter.to_model_safe_packet(packet, receipt)
+
+    def test_stored_sensitive_results_cannot_reach_an_adapter(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            packet, receipt = _packet_and_receipt(Path(tmp))
+            adapter = GovernedAiGatewayContextAdapter()
+            for record in (packet, receipt):
+                with self.subTest(record=record is packet):
+                    record["source"] = {"label": 'API_TOKEN="demo marker"'}
+                    with self.assertRaisesRegex(AdapterPolicyError, "requires a fresh projection"):
+                        adapter.to_model_safe_packet(packet, receipt)
+                    del record["source"]
+            self.assertIn("content", adapter.to_model_safe_packet(packet, receipt))
 
     def test_adapters_reject_packet_and_receipt_identity_mismatch(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

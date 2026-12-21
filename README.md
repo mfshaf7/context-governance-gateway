@@ -276,6 +276,33 @@ The API tests load the application through `tests/isolated_api.py` so discovery
 uses temporary local storage even if the shell points to a deployed service.
 The individual tests still create their own application settings and workspaces.
 
+### Checking sensitive context
+
+Use synthetic values when changing capture, redaction, or projection. Check
+the full returned packet, receipt, manifest and command result for the
+original value. Check that the raw copy still preserves the original bytes.
+A masking marker alone proves only that one occurrence was replaced.
+
+For refused projections, check the error code and verify which records
+remain. In particular, an inactive service must refuse a new projection
+before it saves the record. For a schema rejection, check the rule and field
+that failed. Use a valid request as the starting point so an unrelated input
+error cannot satisfy the test.
+
+Classification and failure samples use redacted text. Source labels, paths
+and command descriptions pass through the same detectors. A finding in the
+source alone also triggers the selected profile. Enterprise mode suppresses
+sample text and repeated lines on findings. The original input remains in
+the approved raw store. A captured command that matches a detector can have
+its returned argument list replaced by a single redaction marker. Keep
+credentials out of command arguments because detection has limits.
+
+Stored packets, receipts, manifests and replay responses also pass a
+read-time check for exposed values. If a record fails, create a fresh
+projection from the authorized source with a new request key. The check
+leaves the original and its digest intact. It does not certify old records
+against unknown formats or change access to raw storage.
+
 ## Phase 1 CLI
 
 Install in editable mode:

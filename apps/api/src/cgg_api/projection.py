@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable, Protocol
 
 from context_adapters import AdapterPolicyError, GovernedAiGatewayContextAdapter
+from context_core.projection.safety import needs_redaction
 from context_storage import LocalContextProjectionStore
 
 
@@ -275,7 +276,15 @@ class ReceiptBoundContextProjector:
                 "context_projection_unauthorized",
                 f"caller cannot read this {self.surface_name} projection",
             )
+        self._check_saved_result(record)
         return record
+
+    def _check_saved_result(self, record: dict[str, object]) -> None:
+        if needs_redaction(record):
+            raise self._error(
+                "context_projection_unsafe",
+                "Stored context needs a fresh projection with a new request key.",
+            )
 
     def _validate_admission(
         self,
@@ -331,6 +340,7 @@ class ReceiptBoundContextProjector:
             raise error
         status = existing.get("status")
         if status == "ready" and isinstance(existing.get("response"), dict):
+            self._check_saved_result(existing)
             return {**dict(existing["response"]), "replayed": True}
         if status == "pending":
             started_at = self._parse_timestamp(

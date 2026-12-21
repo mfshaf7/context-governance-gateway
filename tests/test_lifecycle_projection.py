@@ -271,10 +271,13 @@ class LifecycleProjectionTests(unittest.TestCase):
     def test_inactive_or_unconfigured_runtime_denies_projection(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             inactive = ContextGatewayService(RuntimeSettings(root=Path(tmp)))
-            with self.assertRaises(RuntimeGateError):
+            request = _request()
+            with self.assertRaisesRegex(RuntimeGateError, "mutation is denied until the dev-integration profile is active"):
                 inactive.project_lifecycle(
-                    _request(), caller_id=CALLER_ID, caller_secret=CALLER_SECRET
+                    request, caller_id=CALLER_ID, caller_secret=CALLER_SECRET
                 )
+            self.assertIsNone(inactive.lifecycle_projector.store.read(request.idempotency_key))
+            self.assertEqual(inactive.metadata_store.list_artifact_ids(), [])
 
         with tempfile.TemporaryDirectory() as tmp:
             unconfigured = ContextGatewayService(

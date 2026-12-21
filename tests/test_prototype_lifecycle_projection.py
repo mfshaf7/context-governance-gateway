@@ -109,30 +109,41 @@ class PrototypeLifecycleProjectionTests(unittest.TestCase):
     def test_noncanonical_slug_grammar_is_denied_by_runtime_and_both_closed_schemas(self):
         for slug in ("-a", "a-", "a--b", "a_b", "A"):
             request = _request(subject=_subject(prototype_id=f"prototype:{slug}", registry_ref=f"record://prototypes/{slug}"))
-            with self.subTest(slug=slug), self.assertRaises(ValidationError):
+            with self.subTest(slug=slug), self.assertRaises(ValidationError) as rejected:
                 _validate("prototype-lifecycle-context-projection-request.schema.json", _wire(request))
+            self.assertEqual(rejected.exception.validator, "pattern")
+            self.assertEqual(list(rejected.exception.absolute_path), ["subject", "prototype_id"])
             with self.subTest(slug=slug), tempfile.TemporaryDirectory() as tmp:
-                with self.assertRaises(LifecycleProjectionError):
+                with self.assertRaises(LifecycleProjectionError) as rejected:
                     ContextGatewayService(_settings(Path(tmp))).project_lifecycle(request, caller_id=CALLER, caller_secret=SECRET)
+                self.assertEqual(rejected.exception.code, "context_projection_invalid")
             with tempfile.TemporaryDirectory() as tmp:
                 valid = ContextGatewayService(_settings(Path(tmp))).project_lifecycle(_request(), caller_id=CALLER, caller_secret=SECRET)
                 valid["binding"]["subject"] = request.subject.binding()
-                with self.subTest(slug=slug), self.assertRaises(ValidationError):
+                with self.subTest(slug=slug), self.assertRaises(ValidationError) as rejected:
                     _validate("prototype-lifecycle-context-projection-result.schema.json", valid)
+                self.assertEqual(rejected.exception.validator, "pattern")
+                self.assertEqual(list(rejected.exception.absolute_path), ["binding", "subject", "prototype_id"])
 
     def test_both_request_schemas_are_closed_and_cannot_mix_subjects(self):
         payload = _wire(_request())
         cases = [
-            {**payload, "delivery_id": "delivery-1164"},
-            {**payload, "work_item_ref": "invented-work"},
-            {**payload, "subject": {**payload["subject"], "extra": "untrusted"}},
-            {**payload, "subject": {**payload["subject"], "source_ref": "repo://sample/../other"}},
+            ({**payload, "delivery_id": "delivery-1164"}, "additionalProperties", []),
+            ({**payload, "work_item_ref": "invented-work"}, "additionalProperties", []),
+            ({**payload, "subject": {**payload["subject"], "extra": "untrusted"}},
+             "additionalProperties", ["subject"]),
+            ({**payload, "subject": {**payload["subject"], "source_ref": "repo://sample/../other"}},
+             "not", ["subject", "source_ref"]),
         ]
-        with self.assertRaises(ValidationError):
+        with self.assertRaises(ValidationError) as rejected:
             _validate("lifecycle-context-projection-request.schema.json", payload)
-        for case in cases:
-            with self.subTest(case=case), self.assertRaises(ValidationError):
+        self.assertEqual(rejected.exception.validator, "additionalProperties")
+        self.assertEqual(list(rejected.exception.absolute_path), [])
+        for case, rule, path in cases:
+            with self.subTest(case=case), self.assertRaises(ValidationError) as rejected:
                 _validate("prototype-lifecycle-context-projection-request.schema.json", case)
+            self.assertEqual(rejected.exception.validator, rule)
+            self.assertEqual(list(rejected.exception.absolute_path), path)
 
     def test_projects_separate_registry_and_source_without_delivery_or_action_authority(self):
         request = _request()
@@ -155,8 +166,10 @@ class PrototypeLifecycleProjectionTests(unittest.TestCase):
             self.assertNotIn("content", result["source_bindings"][0])
             stored = service.lifecycle_projector.store.read(request.idempotency_key)
             self.assertNotIn("private-test-value", json.dumps(stored))
-            with self.assertRaises(ValidationError):
+            with self.assertRaises(ValidationError) as rejected:
                 _validate("lifecycle-context-projection-result.schema.json", result)
+            self.assertEqual(rejected.exception.validator, "additionalProperties")
+            self.assertEqual(list(rejected.exception.absolute_path), ["binding"])
 
     def test_legacy_delivery_result_and_schema_remain_unchanged(self):
         request = _request(subject=None, delivery_id="delivery-1164",
@@ -170,8 +183,10 @@ class PrototypeLifecycleProjectionTests(unittest.TestCase):
             self.assertNotIn("subject", result["binding"])
             self.assertEqual(result["binding"]["delivery_id"], "delivery-1164")
             self.assertEqual(request.source_scope, "delivery-1164")
-            with self.assertRaises(ValidationError):
+            with self.assertRaises(ValidationError) as rejected:
                 _validate("prototype-lifecycle-context-projection-result.schema.json", result)
+            self.assertEqual(rejected.exception.validator, "additionalProperties")
+            self.assertEqual(list(rejected.exception.absolute_path), ["binding"])
 
     def test_identical_replay_and_readback_survive_restart(self):
         request = _request()
@@ -266,8 +281,9 @@ class PrototypeLifecycleProjectionTests(unittest.TestCase):
                 self.assertIsNone(service.lifecycle_projector.store.read(item.idempotency_key))
         with tempfile.TemporaryDirectory() as tmp:
             service = ContextGatewayService(_settings(Path(tmp), runtime_profile_state="build-admitted"))
-            with self.assertRaises(RuntimeGateError):
+            with self.assertRaisesRegex(RuntimeGateError, "mutation is denied until the dev-integration profile is active"):
                 service.project_lifecycle(request, caller_id=CALLER, caller_secret=SECRET)
+            self.assertIsNone(service.lifecycle_projector.store.read(request.idempotency_key))
 
     def test_pending_recovery_and_truncation_use_existing_custody_kernel(self):
         request = _request(budget_tokens=25)
@@ -292,8 +308,9 @@ class PrototypeLifecycleProjectionTests(unittest.TestCase):
             with self.assertRaises(LifecycleProjectionError) as caught:
                 service.project_lifecycle(request, caller_id="other-caller", caller_secret=SECRET)
             self.assertEqual(caught.exception.code, "context_projection_replay_conflict")
-            with self.assertRaises(LifecycleProjectionError):
+            with self.assertRaises(LifecycleProjectionError) as rejected:
                 service.lifecycle_projection(request.idempotency_key, caller_id="other-caller", caller_secret=SECRET)
+            self.assertEqual(rejected.exception.code, "context_projection_unauthorized")
 
 
 class PrototypeLifecycleApiTests(unittest.IsolatedAsyncioTestCase):

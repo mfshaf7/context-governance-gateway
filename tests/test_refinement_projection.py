@@ -112,10 +112,12 @@ class RefinementProjectionTests(unittest.TestCase):
             self.assertEqual(result["binding"]["context_digest"], _digest(request.context))
         for change in [lambda w: w["metadata"][0].update(node_id="foreign"), lambda w: w["metadata"].append(w["metadata"][0].copy()), lambda w: w["metadata"][0].update(draft_value="changed"), lambda w: w["nodes"][0]["planning"].update(execute="denied")]:
             altered = json.loads(json.dumps(work)); change(altered)
-            with self.assertRaises(RefinementProjectionError):
+            with self.assertRaises(RefinementProjectionError) as rejected:
                 _request(assist_request=assist, work_context=altered).validate_shape()
-        with self.assertRaises(RefinementProjectionError):
+            self.assertEqual(rejected.exception.code, "context_projection_invalid")
+        with self.assertRaises(RefinementProjectionError) as rejected:
             _request(assist_request=assist).validate_shape()
+        self.assertEqual(rejected.exception.code, "context_projection_invalid")
 
     def test_numeric_constraints_are_retained_in_admitted_context(self) -> None:
         assist = _assist_request()
@@ -132,8 +134,9 @@ class RefinementProjectionTests(unittest.TestCase):
             self.assertEqual(json.loads(result["content"])["work_context"]["metadata"][0]["numeric_type"], "integer")
         for invalid in ["unknown", 1]:
             changed = json.loads(json.dumps(work)); changed["metadata"][0]["numeric_type"] = invalid
-            with self.assertRaises(RefinementProjectionError):
+            with self.assertRaises(RefinementProjectionError) as rejected:
                 _request(assist_request=assist, work_context=changed).validate_shape()
+            self.assertEqual(rejected.exception.code, "context_projection_invalid")
 
     def test_owner_work_context_is_redacted_bound_and_replay_sensitive(self) -> None:
         assist = _assist_request()
@@ -161,8 +164,9 @@ class RefinementProjectionTests(unittest.TestCase):
             self.assertEqual(caught.exception.code, "context_projection_replay_conflict")
         for changed in [{**work, "source_ref": "another-project"}, {**work, "nodes": work["nodes"] * 2},
                         {**work, "nodes": []}, {**work, "execute": "forbidden"}]:
-            with self.assertRaises(RefinementProjectionError):
+            with self.assertRaises(RefinementProjectionError) as rejected:
                 _request(work_context=changed).validate_shape()
+            self.assertEqual(rejected.exception.code, "context_projection_invalid")
 
     def test_budget_trimmed_selected_field_does_not_become_ready_advice_context(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -360,12 +364,15 @@ class RefinementProjectionTests(unittest.TestCase):
             inactive = ContextGatewayService(
                 RuntimeSettings(root=Path(tmp), runtime_profile_state="build-admitted")
             )
-            with self.assertRaises(RuntimeGateError):
+            request = _request()
+            with self.assertRaisesRegex(RuntimeGateError, "mutation is denied until the dev-integration profile is active"):
                 inactive.project_refinement(
-                    _request(),
+                    request,
                     caller_id="operator-orchestration-service",
                     caller_secret=CALLER_SECRET,
                 )
+            self.assertIsNone(inactive.refinement_projector.store.read(request.idempotency_key))
+            self.assertEqual(inactive.metadata_store.list_artifact_ids(), [])
 
         with tempfile.TemporaryDirectory() as tmp:
             unconfigured = ContextGatewayService(

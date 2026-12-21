@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
+from context_core.projection.safety import UnsafeDerivedContext
+
 try:
     from fastapi import FastAPI, Header, HTTPException, Request, Response
     from fastapi.exception_handlers import request_validation_exception_handler
@@ -265,6 +267,10 @@ def create_app(settings: RuntimeSettings | None = None) -> FastAPI:
         version="0.1.0",
         description="Operational Context Governance and Context Admission Control API.",
     )
+
+    @app.exception_handler(UnsafeDerivedContext)
+    async def unsafe_derived_context(request: Request, exc: UnsafeDerivedContext):
+        return JSONResponse(status_code=409, content={"detail": str(exc)})
 
     @app.exception_handler(RequestValidationError)
     async def bounded_validation_error(

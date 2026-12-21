@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import re
 
+from context_core.projection.safety import needs_redaction
+
 
 class AdapterPolicyError(ValueError):
     """Raised when a downstream adapter is asked to project unsafe context."""
@@ -29,7 +31,7 @@ def ensure_model_safe_packet(packet: dict[str, object]) -> None:
     admission = packet.get("admission_decision")
     if not isinstance(admission, dict):
         raise AdapterPolicyError("packet is missing an admission_decision")
-    if admission.get("raw_projection") == "allowed-raw":
+    if admission.get("raw_projection") not in ("denied", "not_requested"):
         raise AdapterPolicyError("downstream adapters deny packets that allow raw projection")
     if not _DIGEST_PATTERN.fullmatch(str(packet.get("artifact_digest") or "")):
         raise AdapterPolicyError("packet is missing a valid artifact_digest")
@@ -37,6 +39,8 @@ def ensure_model_safe_packet(packet: dict[str, object]) -> None:
         raise AdapterPolicyError("packet is missing captured_at")
     if packet.get("policy_profile") not in {"casual", "developer", "enterprise"}:
         raise AdapterPolicyError("packet is missing a valid policy_profile")
+    if admission.get("redaction_safe") is not True or needs_redaction(packet):
+        raise AdapterPolicyError("packet requires a fresh projection")
 
 
 def ensure_packet_receipt_pair(
@@ -61,4 +65,6 @@ def ensure_packet_receipt_pair(
         raise AdapterPolicyError("packet and receipt raw-projection decisions do not match")
     if decision.get("profile") != packet.get("policy_profile"):
         raise AdapterPolicyError("packet and receipt policy profiles do not match")
+    if decision.get("redaction_safe") is not True or needs_redaction(receipt):
+        raise AdapterPolicyError("receipt requires a fresh projection")
     return artifact_id
