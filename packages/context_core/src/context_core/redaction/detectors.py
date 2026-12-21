@@ -12,6 +12,12 @@ class RedactionRule:
     description: str
 
 
+# A quoted value may contain spaces and escaped quotation marks. If the
+# input ends mid-value, mask through the end of the line.
+_QUOTED = r"""(?:"(?:[^"\\\n]|\\[^\n])*(?:"|(?=\n|\Z))|'(?:[^'\\\n]|\\[^\n])*(?:'|(?=\n|\Z)))"""
+_VALUE = rf"""(?:{_QUOTED}|[^\s"']+)"""
+
+
 RULES = (
     RedactionRule(
         "private-key-block",
@@ -44,9 +50,18 @@ RULES = (
         "AWS access key id",
     ),
     RedactionRule(
+        "secret-option",
+        re.compile(
+            r"(?i)(?<!\w)(--(?:[a-z0-9]+[-_])*(?:password|passwd|token|secret|api[-_]key|access[-_]key|passphrase))"
+            r"(?:[ \t]*=[ \t]*|[ \t]+)" + _VALUE
+        ),
+        r"\1=<redacted:secret-option>",
+        "Sensitive command option",
+    ),
+    RedactionRule(
         "secret-env-var",
         re.compile(
-            r"(?i)\b([A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASS|API_KEY|ACCESS_KEY|PRIVATE_KEY|CLIENT_SECRET)[A-Z0-9_]*)\s*=\s*([^\s\"']+)"
+            r"(?i)\b([A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASS|API_KEY|ACCESS_KEY|PRIVATE_KEY|CLIENT_SECRET)[A-Z0-9_]*)[ \t]*=[ \t]*" + _VALUE
         ),
         r"\1=<redacted:secret-env-var>",
         "Sensitive environment assignment",
@@ -54,7 +69,7 @@ RULES = (
     RedactionRule(
         "json-secret-field",
         re.compile(
-            r'(?i)("?(?:(?:[A-Z0-9]+[_-])*(?:secret|password|passphrase|token)|(?:[A-Z0-9]+[_-])*(?:api|access|private)[_-]?key)"?\s*:\s*)("[^"]+"|[^\s,}]+)'
+            r'(?i)("?(?:(?:[A-Z0-9]+[_-])*(?:secret|password|passphrase|token)|(?:[A-Z0-9]+[_-])*(?:api|access|private)[_-]?key)"?\s*:\s*)' + rf'(?:{_QUOTED}|[^\s,}}]+)'
         ),
         r"\1<redacted:secret-field>",
         "Sensitive key/value field",

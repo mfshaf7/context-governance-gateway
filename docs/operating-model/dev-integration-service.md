@@ -82,4 +82,9 @@ sandbox proof.
   Startup timeout remains a failure; do not mark the API ready or relax its
   canonical readiness, caller or context controls to conceal it.
 - If raw context appears in packet, dashboard, metric, or trace output, treat it
-  as a security blocker before continuing activation.
+  as a security blocker before continuing activation.\n\n## Stored context checks\n\nPacket, receipt and manifest reads return HTTP 409 if the record still contains detectable sensitive values. Authorized projection reads and retries reject an affected result with the existing unsafe projection error.
+Create a fresh projection from the authorized source and use a new request
+key where required. Do not edit the saved result or expose the original.
+Quoted assignments, sensitive command options, source labels and error
+samples are checked. Avoid credentials in commands and logs. The raw
+capture still contains the input and remains subject to custody controls.

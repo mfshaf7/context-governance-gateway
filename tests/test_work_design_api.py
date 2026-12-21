@@ -16,6 +16,7 @@ else:
     from isolated_api import create_app
 
 from cgg_api.runtime import RuntimeSettings
+from context_core.pipeline import ContextPipeline
 
 
 SCHEMA_ROOT = Path(__file__).resolve().parents[1] / "contracts" / "schemas"
@@ -62,6 +63,27 @@ def _payload(**overrides: object) -> dict[str, object]:
 
 
 class WorkDesignApiTests(unittest.IsolatedAsyncioTestCase):
+    async def test_legacy_reads_never_echo_sensitive_source_fields(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            result = ContextPipeline(root).project_text(
+                "ordinary note", source_label="review", profile_name="developer", budget_tokens=200,
+            )
+            app = create_app(RuntimeSettings(root=root, runtime_profile_state="active"))
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+                for kind in ("packet", "receipt", "manifest"):
+                    url = f"/v1/context/{kind}s/{result['artifact_id']}"
+                    path = root / result[f"{kind}_path"]
+                    original = path.read_text()
+                    self.assertEqual((await client.get(url)).status_code, 200)
+                    legacy = json.dumps({**json.loads(original), "source": {"label": 'PASSWORD="demo marker"'}})
+                    path.write_text(legacy)
+                    denied = await client.get(url)
+                    self.assertEqual(denied.status_code, 409)
+                    self.assertNotIn("marker", denied.text)
+                    self.assertEqual(path.read_text(), legacy)
+                    path.write_text(original)
+
     async def test_complete_architecture_exceeds_old_budget_without_losing_its_tail(self) -> None:
         context = json.dumps({"draft_scope": {"architecture": "retained responsibility and interaction " * 1800,
                                              "tail": "FINAL_VIEW_MUST_REACH_THE_ADVISOR"}})

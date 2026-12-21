@@ -5,7 +5,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from .artifacts.store import read_text_artifact
+from .artifacts.store import TEXT_SUFFIXES, read_text_artifact
 from .budgeting.budget import apply_budget
 from .classification.classifier import classify_text, summarize_failure
 from .hashing.digest import sha256_file
@@ -14,7 +14,7 @@ from .normalization.normalize import normalize_text
 from .profiles import get_profile
 from .projection.projector import collapse_repeated_lines, error_windows
 from .workspace import cgg_workspace, ensure_workspace, new_artifact_id, safe_relative, utc_now_iso, write_json
-from context_policy import evaluate_context_admission, scan_sensitive_context
+from context_policy import build_default_detector_registry, evaluate_context_admission
 
 
 class ContextPipeline:
@@ -36,9 +36,8 @@ class ContextPipeline:
             check=False,
         )
         command_display = " ".join(shlex.quote(part) for part in command)
-        raw_text = "\n".join(
+        output = "\n".join(
             [
-                f"$ {command_display}",
                 f"[captured_at] {captured_at}",
                 f"[exit_code] {completed.returncode}",
                 "",
@@ -49,17 +48,27 @@ class ContextPipeline:
             ]
         )
         raw_path = cgg_workspace(self.root) / "artifacts" / "raw" / f"{artifact_id}.txt"
-        raw_path.write_text(raw_text, encoding="utf-8")
+        raw_path.write_text(f"$ {command_display}\n{output}", encoding="utf-8")
+        # Shell quoting can hide either a split credential or its boundaries.
+        # Preserve the original capture, but omit the whole command from every
+        # derived view if either representation contains a sensitive value.
+        registry = build_default_detector_registry()
+        findings = registry.scan(normalize_text(command_display)).findings
+        if not findings:
+            findings = registry.scan(normalize_text(" ".join(command))).findings
+        argv = ["<redacted:command>"] if findings else command
         result = self._project_raw(
             artifact_id=artifact_id,
             raw_path=raw_path,
             captured_at=captured_at,
-            source={"type": "command", "command": command_display},
+            source={"type": "command", "command": shlex.join(argv)},
             profile_name=profile_name,
             budget_tokens=budget_tokens,
             exit_code=completed.returncode,
+            command_findings=findings,
+            command_output=output,
         )
-        result["command"] = {"argv": command, "display": command_display, "exit_code": completed.returncode}
+        result["command"] = {"argv": argv, "display": shlex.join(argv), "exit_code": completed.returncode}
         return result
 
     def pack_path(self, path: Path, *, profile_name: str, budget_tokens: int) -> dict[str, object]:
@@ -86,7 +95,9 @@ class ContextPipeline:
             raise FileNotFoundError(source_path)
         artifact_id = new_artifact_id("artifact")
         captured_at = utc_now_iso()
-        raw_path = cgg_workspace(self.root) / "artifacts" / "raw" / f"{artifact_id}{source_path.suffix or '.txt'}"
+        # Raw locations are referenced by packets. An arbitrary suffix may itself be sensitive.
+        suffix = source_path.suffix if source_path.suffix.lower() in TEXT_SUFFIXES else ".txt"
+        raw_path = cgg_workspace(self.root) / "artifacts" / "raw" / f"{artifact_id}{suffix}"
         shutil.copy2(source_path, raw_path)
         return self._project_raw(
             artifact_id=artifact_id,
@@ -126,21 +137,37 @@ class ContextPipeline:
         artifact_id: str,
         raw_path: Path,
         captured_at: str,
-        source: dict[str, object],
+        source: dict[str, str],
         profile_name: str,
         budget_tokens: int,
         exit_code: int | None = None,
+        command_findings: list[dict[str, object]] | None = None,
+        command_output: str | None = None,
     ) -> dict[str, object]:
         profile = get_profile(profile_name)
-        raw_text = raw_path.read_text(encoding="utf-8", errors="replace")
-        normalized = normalize_text(raw_text)
+        if command_output is None:
+            raw_text = raw_path.read_text(encoding="utf-8", errors="replace")
+        else:
+            raw_text = f"$ {source['command']}\n{command_output}"
+        registry = build_default_detector_registry()
+        detected = registry.scan(normalize_text(raw_text))
+        detected.findings.extend(command_findings or [])
+        redacted_text = detected.redacted_text
+        # Scan descriptors independently so a sensitive label alone also reaches policy.
+        safe_source = {}
+        for key, value in source.items():
+            field = registry.scan(normalize_text(value))
+            safe_source[key] = "<redacted:source>" if field.finding_count else field.redacted_text
+            detected.findings.extend(field.findings)
+        source = safe_source
+        redaction_report = detected.report()
+        suppress = profile.suppress_excerpt_on_findings and bool(redaction_report["finding_count"])
         classification = classify_text(
-            normalized,
-            source_type=str(source["type"]),
-            source_label=str(source.get("command") or source.get("path") or source.get("label") or raw_path),
+            redacted_text,
+            source_type=source["type"],
+            source_label=source.get("command") or source.get("path") or source.get("label") or "",
             exit_code=exit_code,
         )
-        redacted_text, redaction_report = scan_sensitive_context(normalized)
         collapsed_text, collapse_events = collapse_repeated_lines(redacted_text)
         digest = sha256_file(raw_path)
 
@@ -148,7 +175,7 @@ class ContextPipeline:
             candidate_excerpt = error_windows(collapsed_text, context_lines=profile.context_lines)
         else:
             candidate_excerpt = collapsed_text
-        if profile.suppress_excerpt_on_findings and redaction_report["finding_count"]:
+        if suppress:
             candidate_excerpt = (
                 "Raw context excerpt suppressed by enterprise profile because sensitive indicators were detected. "
                 "Use the local redacted artifact, manifest, receipt, and digest for operator-side review."
@@ -165,6 +192,13 @@ class ContextPipeline:
         redacted_path.write_text(collapsed_text, encoding="utf-8")
 
         failure_summary = summarize_failure(classification, exit_code=exit_code)
+        if suppress:
+            # Keep counts and line numbers for diagnosis without a second excerpt.
+            failure_summary["sample"] = []
+            for row in classification["error_like_lines"]:
+                row["text"] = "<suppressed>"
+            for event in collapse_events:
+                event["text"] = "<suppressed>"
         policy_evaluation = evaluate_context_admission(
             profile=profile,
             redaction_report=redaction_report,

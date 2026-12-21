@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -17,8 +18,9 @@ class ServiceFoundationTests(unittest.TestCase):
             )
 
             self.assertFalse(service.readiness()["ready"])
-            with self.assertRaises(RuntimeGateError):
+            with self.assertRaisesRegex(RuntimeGateError, "mutation is denied until the dev-integration profile is active"):
                 service.project_text("ERROR token API_TOKEN=secret-value", source_label="unit-test")
+            self.assertEqual(service.metadata_store.list_artifact_ids(), [])
 
     def test_active_runtime_projects_text_and_reads_packet_receipt_manifest(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -39,6 +41,7 @@ class ServiceFoundationTests(unittest.TestCase):
             self.assertEqual(packet["purpose"], "model-safe context packet")
             self.assertEqual(packet["admission_decision"]["raw_projection"], "denied")
             self.assertIn("<redacted:secret-env-var>", packet["safe_context_excerpt"])
+            self.assertNotIn("secret-value", json.dumps([packet, receipt, manifest]))
             self.assertEqual(receipt["artifact_digest"], result["artifact_digest"])
             self.assertEqual(manifest["artifact_digest"], result["artifact_digest"])
             self.assertEqual(result["storage_record"]["backend"], "local-filesystem")

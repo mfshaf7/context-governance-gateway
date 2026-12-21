@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 from context_core.pipeline import ContextPipeline
+from context_core.projection.safety import UnsafeDerivedContext, checked_record
 from context_core.profiles import PROFILE_NAMES
 
 
@@ -83,7 +84,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "inspect":
         packet_path = Path(args.packet)
-        packet = json.loads(packet_path.read_text(encoding="utf-8"))
+        try:
+            packet = checked_record(json.loads(packet_path.read_text(encoding="utf-8")))
+        except UnsafeDerivedContext as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
         if args.json:
             _print_json(packet)
             return 0

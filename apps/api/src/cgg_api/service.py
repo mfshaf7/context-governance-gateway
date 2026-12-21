@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from context_core.pipeline import ContextPipeline
+from context_core.projection.safety import checked_record
 from context_core.profiles import PROFILE_NAMES
 from context_observability import (
     AdmissionObservation,
@@ -175,13 +176,13 @@ class ContextGatewayService:
         return result
 
     def packet(self, artifact_id: str) -> dict[str, object]:
-        return self.metadata_store.get_packet(artifact_id)
+        return checked_record(self.metadata_store.get_packet(artifact_id))
 
     def receipt(self, artifact_id: str) -> dict[str, object]:
-        return self.metadata_store.get_receipt(artifact_id)
+        return checked_record(self.metadata_store.get_receipt(artifact_id))
 
     def manifest(self, artifact_id: str) -> dict[str, object]:
-        return self.metadata_store.get_manifest(artifact_id)
+        return checked_record(self.metadata_store.get_manifest(artifact_id))
 
     def project_work_design(
         self,
